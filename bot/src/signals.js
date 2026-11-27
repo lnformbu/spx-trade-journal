@@ -1697,7 +1697,10 @@ Contract idea: ${show(sym)} ${idea(list, dir)}` : ""}`,
         for (const f of found) {
           if (f.sym !== sym || !f.track || f.drop || f.why) continue;
           const dir = f.track.dir, bull = dir === "bull";
-          const against = (bull && vs === "rising") || (!bull && vs === "falling");
+          // Saty (11/24): VIX moves opposite SPX ~80% of the time; when both move the SAME way on the last 10m bar, ignore VIX and trade SPX
+          const T10s = st.tf10 && st.tf10[sym], spxMv = T10s && T10s.lastClose != null && T10s.prevClose != null ? Math.sign(T10s.lastClose - T10s.prevClose) : 0;
+          const vixIgnored = !!(V && spxMv && Math.sign(V.last - V.prev) === spxMv);
+          const against = !vixIgnored && ((bull && vs === "rising") || (!bull && vs === "falling"));
           // blocked only when VIX is clearly TRENDING against: its 10m cloud points the wrong way AND the last 10m bar kept going that way
           const rb = V && V.rib && V.rib.state;
           const strong = against && V && (bull ? rb === "bullish" && V.last >= V.prev : rb === "bearish" && V.last <= V.prev);

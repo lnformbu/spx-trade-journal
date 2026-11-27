@@ -314,9 +314,26 @@ each with one change and its own $25,000 paper book (silent: no Discord posts, s
   - VIX only **ticking against** (one 10m bar, cloud not turned): posted and traded, marked "⚠ ticking against"; learning tracks how these do.
   - VIX **mixed** (no clear 10m direction): posted, marked "not confirming yet".
   - Your plan alerts always post (they're yours), but a plan trigger with VIX against isn't paper traded.
+- **When VIX and SPX move the SAME way, ignore VIX** (Saty, 11/24): VIX is opposite SPX only about 80% of the time and usually moves a bit faster. If the last 10m bar of VIX and of SPX went the same direction, the VIX check is skipped (no block, no "against" mark) and the signal is judged on SPX alone.
+- **VIX at key levels:** the counter-trade works best when VIX hits a key level/EMA and fades with a divergence (e.g. VIX 28-30 fading while SPX holds its premarket low). The VIX key level in your plan is where to watch for that.
 - Every trade signal ends with **Why:** in plain words (what the setup means) plus ✓ / ✗ for VIX, the 10m cloud, trend vs chop and your plan.
   Paper buys repeat it as **Why taken**.
 - The Bot desk opens with a one-line lean: **Lean CALLS** when VIX is falling and the SPX 10m cloud is bullish, **Lean PUTS** for the mirror, otherwise **No clear lean**.
+
+## **NEW** Price action first, dealer positioning second (11/26)
+
+The main paper account now checks every SPX entry like this (setups themselves are the price action):
+
+| Rule | What the bot does |
+|---|---|
+| Room | No calls with the call wall within ~7 points ahead; no puts with the put wall that close |
+| Positive gamma (range day) | Skips breakout setups (ORB, compression, squeeze) |
+| Negative gamma (moves run) | Skips fade setups (1m divergence, ±1 ATR snap-back) |
+| VIX | Must move opposite the trade, ignored when it moves with SPX |
+| Leaderboard | Information only: never enters or blocks a trade by itself |
+| Exits | Bank part at the first key level, breakeven stop on the rest |
+
+A+ / proven setups pass the room and gamma checks. The paper style "Without the positioning rules" keeps the old way for comparison.
 
 ## **NEW** Posts and alerts
 

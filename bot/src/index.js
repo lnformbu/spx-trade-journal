@@ -140,11 +140,15 @@ async function readBlob(env, key) {
   return results.length ? results.map((r) => r.value).join("") : null;
 }
 async function writeBlob(env, key, text) {
-  const stmts = [env.DB.prepare("DELETE FROM blobs WHERE key = ?").bind(key)];
-  for (let i = 0, part = 0; i < text.length || part === 0; i += CHUNK, part++) {
-    stmts.push(env.DB.prepare("INSERT INTO blobs (key, part, value) VALUES (?, ?, ?)").bind(key, part, text.slice(i, i + CHUNK)));
-  }
-  await env.DB.batch(stmts);
+  // write only the parts that changed (free-tier D1 allows 100k row writes a day; rewriting every part each minute used most of it)
+  const parts = [];
+  for (let i = 0; i < text.length || parts.length === 0; i += CHUNK) parts.push(text.slice(i, i + CHUNK));
+  const { results } = await env.DB.prepare("SELECT part, value FROM blobs WHERE key = ?").bind(key).all();
+  const old = new Map(results.map((r) => [r.part, r.value]));
+  const stmts = [];
+  parts.forEach((v, i) => { if (old.get(i) !== v) stmts.push(env.DB.prepare("INSERT INTO blobs (key, part, value) VALUES (?, ?, ?) ON CONFLICT(key, part) DO UPDATE SET value = excluded.value").bind(key, i, v)); });
+  if (old.size > parts.length) stmts.push(env.DB.prepare("DELETE FROM blobs WHERE key = ? AND part >= ?").bind(key, parts.length));
+  if (stmts.length) await env.DB.batch(stmts);
 }
 const readJSON = async (env, key) => { try { return JSON.parse((await readBlob(env, key)) || "null"); } catch (e) { return null; } };
 const writeJSON = (env, key, v) => writeBlob(env, key, JSON.stringify(v));

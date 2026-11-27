@@ -87,6 +87,26 @@ export function structureOk(b1, bull) {
   return { ok, level: bull ? s3.lastLow : s3.lastHigh, s3, s1 };
 }
 
+// ---- price action first, dealer positioning second (user 11/26) ----
+// Price action = the setup itself (a close through / rejection at a level). On top of it, SPX entries must fit the positioning:
+//   room: no entry with the call wall (calls) / put wall (puts) just ahead (within 0.1% of SPX, ~7 pts)
+//   day type: positive gamma = range (skip breakouts); negative gamma = moves run (skip fades)
+// High-probability setups pass both (user: never miss one). No GEX data = no filter. The leaderboard never triggers or blocks.
+const GEX_BREAKOUTS = new Set(["orb", "orb1m", "orrt", "box", "cbox1m", "cbox3m", "squeeze"]);
+const GEX_FADES = new Set(["div1m", "atr1"]);
+export function positionBlock(cand, gx) {
+  const u = cand.uEntry, bull = cand.dir === "bull";
+  if (!gx || cand.sym !== "$SPX" || u == null || EOD_FAMS.has(cand.fam)) return null;
+  const wall = bull ? gx.callWall : gx.putWall;
+  if (wall != null) { const ahead = bull ? wall - u : u - wall; if (ahead > 0 && ahead <= Math.abs(u) * 0.001) return `no room: ${bull ? "call" : "put"} wall ${wall} is just ahead`; }
+  const pos = gx.flip != null ? u >= gx.flip : gx.gex != null ? gx.gex > 0 : null;
+  if (pos === true && GEX_BREAKOUTS.has(cand.fam)) return "positive gamma (range day): breakouts tend to fail";
+  if (pos === false && GEX_FADES.has(cand.fam)) return "negative gamma (moves run): don't fade";
+  return null;
+}
+// exits that go with it: bank part at the first key level, then a breakeven stop on the runner
+const LEVEL_EXITS = { lvlScale: true, t1Pct: 9, runnerStop2: 0, runnerStop1: 0, keep1: 0.6, keep2: 0.6 };
+
 // ---- trading styles ----
 export const BASE_STYLE = { name: "Your rules", traits: [], delta: null, window: "rules", sizing: "full" };
 export const TEMPLATES = [
@@ -107,15 +127,18 @@ export const TEMPLATES = [
   { id: "lvlscale", name: "Saty exits + 3-trade day (scale at the first key level, runner at breakeven)", apply: (c) => ({ ...c, softCap: 3, params: { ...c.params, lvlScale: true, t1Pct: 9, runnerStop2: 0, runnerStop1: 0, keep1: 0.6, keep2: 0.6 } }) },
   // Saty entry: trendline break of the pullback in a stacked ribbon, plus Saty exits
   { id: "tlbrk", name: "Trendline-break entries + Saty exits", apply: (c) => ({ ...c, exp: true, softCap: 3, params: { ...c.params, lvlScale: true, t1Pct: 9, runnerStop2: 0, runnerStop1: 0, keep1: 0.6, keep2: 0.6 } }) },
+  // the main account as it traded before 11/26, to measure whether the positioning rules help
+  { id: "nopos", name: "Without the positioning rules (old exits)", apply: (c) => ({ ...c, positioning: false, params: { ...c.params, lvlScale: false, t1Pct: DEFAULT_PARAMS.t1Pct, runnerStop2: DEFAULT_PARAMS.runnerStop2, runnerStop1: DEFAULT_PARAMS.runnerStop1, keep1: DEFAULT_PARAMS.keep1, keep2: DEFAULT_PARAMS.keep2 } }) },
   { id: "core", name: "Core playbook only", apply: (c) => ({ ...c, fams: "core" }) },
 ];
 export function championCfg(model) {
   const s = (model && model.style) || BASE_STYLE;
-  return { id: "champion", ...BASE_STYLE, ...s, params: { ...DEFAULT_PARAMS, ...((model && model.params) || {}) } };
+  const positioning = s.positioning !== false;
+  return { id: "champion", ...BASE_STYLE, ...s, positioning, params: { ...DEFAULT_PARAMS, ...((model && model.params) || {}), ...(positioning ? LEVEL_EXITS : {}) } };
 }
 export function makeChallengers(champ, gen, date) {
   const books = {};
-  const sig = (c) => JSON.stringify([c.params, c.delta, c.window, c.sizing, c.fams || null, !!c.exp, c.softCap || 0]);
+  const sig = (c) => JSON.stringify([c.params, c.delta, c.window, c.sizing, c.fams || null, !!c.exp, c.softCap || 0, !!c.positioning]);
   for (const tp of TEMPLATES) {
     const cfg = tp.apply({ ...champ, params: { ...champ.params } });
     if (sig(cfg) === sig(champ)) continue;
@@ -140,7 +163,7 @@ function highProb(cand, model) {
   const F = model && model.fams && model.fams[cand.fam];
   return CORE.has(cand.fam) && !!F && F.n >= 15 && F.r >= 0.2;
 }
-function gate(b, cfg, cand, t, now, events = [], model = null) {
+export function gate(b, cfg, cand, t, now, events = [], model = null, gx = null) {
   const d = b.day, sb = d.startBal, hi = highProb(cand, model);
   // DATA COLLECTOR: every signal with a contract, 9:32-3:55, no risk / count / window rules (training + forward-test data)
   if (cfg.collect || cfg.test) return t.min < 572 ? "before 9:32" : t.min >= 955 ? "no new entries after 3:55" : null;
@@ -165,6 +188,7 @@ function gate(b, cfg, cand, t, now, events = [], model = null) {
   // midday 11:30-1:30 is traded too (user 2026-11-16: "take them, we are training"); only a style that asks for it skips midday
   if (cfg.window === "nomidday" && t.min >= 690 && t.min < 810 && !(cand.fam === "star" && (cand.grade === "A+" || cand.score >= 90))) return "midday 11:30-1:30: A-grade (90+) only";
   if (d.done) return d.done;
+  if (cfg.positioning && !hi) { const pb = positionBlock(cand, gx); if (pb) return pb; }
   const dp = d.pnl - (d.base || 0), best = Math.max(0, (d.best || 0) - (d.base || 0));   // P/L since today's budget (re)start
   if (dp <= -0.2 * sb) return (d.done = "daily loss limit (−20%) reached");
   if (dp >= 0.25 * sb) return (d.done = "daily target (+25%) reached");
@@ -498,7 +522,7 @@ ${o.botManage ? "The bot manages the exits (its stops, targets and structure exi
       if (p.done || b.positions.length >= SLOTS) continue;
       if (conflict(p.sym, p.dir)) continue;   // keeps waiting while the opposite side is open
       const bull = p.dir === "bull", u = px(p.sym);
-      const g = gate(b, cfg, p, t, now, X.events, model);
+      const g = gate(b, cfg, p, t, now, X.events, model, X.gx);
       if (g) { p.done = true; log(b, t, "skipped", p.title, g); continue; }
       if (now - p.at > 9 * 60000) { p.done = true; log(b, t, "dropped", p.title, `entry ${r2(p.uEntry)} not reached within 9 minutes`); continue; }
       if (u == null) continue;
@@ -515,7 +539,7 @@ ${o.botManage ? "The bot manages the exits (its stops, targets and structure exi
 
   // ---- this minute's new signals ----
   for (const c of candidates) {
-    const g = gate(b, cfg, c, t, now, X.events, model);
+    const g = gate(b, cfg, c, t, now, X.events, model, X.gx);
     if (g) { log(b, t, "skipped", c.title, g); continue; }
     if (b.positions.length >= SLOTS) { log(b, t, "skipped", c.title, `${SLOTS} positions already open`); continue; }
     if (conflict(c.sym, c.dir)) { log(b, t, "skipped", c.title, `opposite side already open (${conflict(c.sym, c.dir).label})`); continue; }
@@ -774,7 +798,7 @@ export async function runLearning(env, deps, { force = false, report = false, qu
   const ch = await readJSON(env, "paper:challengers");
   const win = ch && pickWinner(ch);
   if (win) {
-    model.style = { name: [...(win.cfg.traits || [])].join(" + ") || win.cfg.name, traits: win.cfg.traits || [], delta: win.cfg.delta, window: win.cfg.window, sizing: win.cfg.sizing, fams: win.cfg.fams || null };
+    model.style = { name: [...(win.cfg.traits || [])].join(" + ") || win.cfg.name, traits: win.cfg.traits || [], delta: win.cfg.delta, window: win.cfg.window, sizing: win.cfg.sizing, fams: win.cfg.fams || null, exp: !!win.cfg.exp, softCap: win.cfg.softCap || 0, positioning: win.cfg.positioning !== false };
     model.params = { ...win.cfg.params };
     const text = `🏆 New trading style takes over: ${model.style.name}. Over ${win.C.sessions} sessions: ${usd(win.S.pnl)} vs ${usd(win.C.pnl)} (your rules), `
       + `profit factor ${win.S.pf} vs ${win.C.pf}, ${win.S.trades} trades, worst drawdown ${usd(win.S.dd)} vs ${usd(win.C.dd)}.`;
