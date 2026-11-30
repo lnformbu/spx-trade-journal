@@ -832,7 +832,7 @@
             </div></div>
           <div class="chips mini" id="bdChips" aria-live="polite"></div>
           <div class="lean" id="chLean" aria-live="polite" hidden></div>
-          <div class="ch-setup" id="chSetup" aria-live="polite" hidden></div>
+          <div class="ch-setup" id="chPlanSetup" aria-live="polite" hidden></div>
           <div class="ch-trend" id="chTrend" aria-live="polite" hidden></div>
           <div class="ch-row" id="chRow">
             <div class="ch-left">
@@ -1662,7 +1662,7 @@
       return [["plan:"+k,x.name+" entry",x.entry,c,0],...x.targets.map((v,i)=>["plan:"+k+(i+1),x.name+" target "+(i+1),v,c,2])]; });
     const idea=(PL.levels||[]).filter(x=>x.spx).map((x,i)=>["plan:lv"+i,"Plan "+x.type+" (idea)",x.spx,"#f5a524",0]);
     return [...set,...idea].filter(([id,,v])=>v!=null&&isFinite(+v)&&!h[id]).map(([at,label,price,color,style])=>({at,label,price:+price,color,style,plan:true})); }
-  function renderSetup(){ const el=$("#chSetup"); if(!el) return; const S=isSPX()?planSetups():[]; el.hidden=!S.length; if(!S.length){ el.innerHTML=""; return; }
+  function renderSetup(){ const el=$("#chPlanSetup"); if(!el) return; const S=isSPX()?planSetups():[]; el.hidden=!S.length; if(!S.length){ el.innerHTML=""; return; }
     const n=v=>Math.round(v);
     el.innerHTML=S.map(x=>`<div class="su ${x.up?"c":"p"}"><b>${x.name}S${x.strike?` · SPX ${esc(String(x.strike))}${x.up?"c":"p"}`:""}</b><span>Enter: 1-min candle closes ${x.up?"above":"below"} <b>${n(x.entry)}</b></span>`
       +(x.targets.length?`<span>Take profit: <b>${x.targets.map(n).join("</b> then <b>")}</b></span>`:"")+`<span>Get out: closes back ${x.up?"below":"above"} ${n(x.entry)}</span></div>`).join(""); }
@@ -1826,10 +1826,11 @@
   }
   (()=>{ const b=$("#ppResetBtn"); if(!b) return; b.addEventListener("click",async()=>{ if(!confirm("Put the paper trading account back to $22,000?\n\nYour trade history stays; the balance and today's loss limit start over. It applies within a minute (market hours).")) return;
     b.disabled=true; try{ const r=await fetch("/api/bot/paper-reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({amount:22000})}); if(!r.ok) throw new Error(r.status); toast("Paper account will reset to $22,000 on the bot's next run (within a minute, market hours)."); }catch(e){ toast("Couldn't reset: "+e.message); } b.disabled=false; }); })();
-  let chBusy=false;
+  let chBusy=false, chAgain=null, chShown="";   // chShown = the symbol + timeframe whose candles are on screen
   async function renderChart(fresh){
     const box=$("#spxChart"), obox=$("#spxOsc"), note=$("#spxChartNote");
-    if(!box||chBusy) return;
+    if(!box) return;
+    if(chBusy){ chAgain={fresh:!!(fresh||(chAgain&&chAgain.fresh))}; return; }
     if(typeof LightweightCharts==="undefined"){ note.textContent="Chart library didn't load (check the connection)."; return; }
     chBusy=true;
     try{
@@ -1889,7 +1890,7 @@
     spxSeries.setData(out.map((b,i)=>{ const up=b.open<b.close, dn=b.open>b.close, above=isFinite(E[48][i])?b.close>=E[48][i]:null;
       const c=P.tr[i]&&up?S.lg:P.tr[i]&&dn?S.gr:above===true&&up?S.g:above===false&&up?S.o:above===true&&dn?S.b:above===false&&dn?S.r:up?S.g:dn?S.r:S.gr;
       const cc=b.eth?c.replace("rgb(","rgba(").replace(")",",.45)"):c;
-      return {...b,color:cc,borderColor:cc,wickColor:cc}; })); chartOut=out;
+      return {...b,color:cc,borderColor:cc,wickColor:cc}; })); chartOut=out; chShown=chSym+" "+chTf;
     ribbon={E,n:out.length}; requestAnimationFrame(drawClouds);
     const pts=(n,col)=>out.flatMap((b,i)=>isFinite(E[n][i])?[{time:b.time,value:+E[n][i].toFixed(2),...(col?{color:col(i)}:{})}]:[]);
     emaSer.e8.setData([]); emaSer.e13.setData([]); emaSer.e48.setData([]); emaSer.w21.setData([]); emaSer.w48.setData([]);
@@ -1960,11 +1961,12 @@
       +(intra?" · arrows = the bot's SPX signals, orange = leaderboard / EOD":"")+" · ✏️ Tools: drag on the chart to draw a line, drag it (or either end) to move it, Delete removes it; the bot uses your lines as key levels";
     if(!liveTimer) liveTimer=setInterval(liveTick,5000);
     if(isSPX()) window.__spxLast=out[out.length-1].close; tkStart(); renderLean(); try{ moneyMap(botRes&&botRes.greeks); renderCmd(); }catch(e){}
-    } finally { chBusy=false; }
+    } finally { chBusy=false; if(chAgain){ const a=chAgain; chAgain=null; setTimeout(()=>renderChart(a.fresh).catch(e=>console.error("chart",e)),0); } }
   }
   // live candle: the latest SPX price every 5 s (Bot tab open, page visible, 9:30-4:00 ET weekdays)
   async function liveTick(){
     if(!spxSeries||!chartOut.length||document.visibilityState!=="visible"||!document.body.classList.contains("view-bot")) return;
+    if(chShown!==chSym+" "+chTf) return;   // the new timeframe isn't drawn yet: don't write its candle into the old one
     const p=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",weekday:"short",hour:"numeric",minute:"numeric",hour12:false}).formatToParts(new Date());
     const g=k=>(p.find(x=>x.type===k)||{}).value, mins=(+g("hour"))*60+(+g("minute"));
     const rth=mins>=570&&mins<960, wd=g("weekday");
