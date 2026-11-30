@@ -535,12 +535,47 @@ async function handle(req, env) {
   return env.ASSETS.fetch(req);
 }
 
+// ---- guests (secret GUEST_LOGINS = "name:password,name:password"): Flow + GG only. Everything not listed here is refused,
+// so a guest can't reach trades, the bot, plans, drawn lines or the Schwab connection. To remove someone, delete their pair.
+function guestUser(req, env) {
+  const header = req.headers.get("Authorization") || "";
+  if (!env.GUEST_LOGINS || !header.startsWith("Basic ")) return null;
+  let given = "";
+  try { given = atob(header.slice(6)); } catch (e) { return null; }
+  let found = null;
+  for (const pair of String(env.GUEST_LOGINS).split(",").map((x) => x.trim()).filter((x) => x.includes(":"))) {
+    let diff = given.length ^ pair.length;
+    for (let i = 0; i < pair.length; i++) diff |= pair.charCodeAt(i) ^ (given.charCodeAt(i) || 0);
+    if (diff === 0) found = pair.split(":")[0];
+  }
+  return found;
+}
+async function handleGuest(req, env) {
+  const url = new URL(req.url);
+  if (req.method !== "GET") return new Response("Not allowed", { status: 403 });
+  if (url.pathname === "/" || url.pathname === "/index.html" || url.pathname === "/guest") {
+    const page = await env.ASSETS.fetch(new Request(new URL("/guest", url)));
+    return new Response(page.body, { status: page.status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+  }
+  if (url.pathname === "/api/guest") {
+    const get = async (k) => { try { return JSON.parse((await readBlob(env, k)) || "null"); } catch (e) { return null; } };
+    const date = await readBlob(env, "bot:latest");
+    const state = date ? await get("bot:day:" + date) : null;
+    // market data only: the greek boards (strikes, walls, leaderboard) and the 10-minute ribbon direction
+    return json({ ok: true, greeks: await get("greeks:spx"), greeksSpy: await get("greeks:spy"), state: { r10: { state: state && state.r10 ? state.r10.state : null } } });
+  }
+  return new Response("Not allowed", { status: 403 });
+}
+
 export default {
   async fetch(req, env) {
     if (!env.JOURNAL_PASSWORD) {
       return new Response("Journal is locked: set a password first with  npm run password  then  npm run deploy  (in the cloud folder)", { status: 503 });
     }
     if (!authorized(req, env) && !(await shotPass(req, env))) {
+      if (guestUser(req, env)) {
+        try { return await handleGuest(req, env); } catch (err) { console.error(err); return json({ ok: false, error: "server error" }, 500); }
+      }
       return new Response("Password required", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Trade journal", charset="UTF-8"' } });
     }
     try {

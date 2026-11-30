@@ -12,6 +12,7 @@ const html = fs.readFileSync(src, "utf8").replace(
   "Saved to your Cloudflare journal. Use Export backup now and then to keep a copy."
 );
 fs.writeFileSync(path.join(outDir, "index.html"), html);
+require("./guest-page.js")(html, outDir);
 if (fs.existsSync(path.join(root, "..", "discord-export.html"))) fs.copyFileSync(path.join(root, "..", "discord-export.html"), path.join(outDir, "discord-export.html"));
 fs.copyFileSync(path.join(root, "src", "worker.js"), path.join(outDir, "_worker.js"));
 console.log("page copied from " + src);
