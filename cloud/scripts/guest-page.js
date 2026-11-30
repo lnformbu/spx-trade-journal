@@ -26,6 +26,7 @@ module.exports = function buildGuest(html, outDir) {
 <head>
 <meta name="robots" content="noindex,nofollow">${head}</head>
 <body class="view-flow">
+  <div style="display:flex;justify-content:flex-end;padding:4px 10px"><a href="/logout" style="font:600 13px system-ui,sans-serif;color:inherit;opacity:.75">Sign out</a></div>
   <div class="viewsw" id="viewSw">
     <div class="seg" role="radiogroup" aria-label="Page">
       <label><input type="radio" name="view" value="flow" checked><span>Flow</span></label>

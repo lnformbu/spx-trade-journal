@@ -8,7 +8,8 @@
  *   GET  /api/schwab/status, POST /api/schwab/sync, POST /api/schwab/disconnect
  * Everything else is the static page from public/.
  *
- * The whole site is behind a password (Worker secret JOURNAL_PASSWORD).
+ * The whole site is behind a password (Worker secret JOURNAL_PASSWORD). Browsers sign in on /login and get a signed
+ * cookie (/logout ends it); scripts (the Schwab watcher) keep using HTTP Basic auth.
  * If no password is set, the site refuses to open rather than going public.
  *
  * Schwab sync needs the secrets SCHWAB_APP_KEY and SCHWAB_APP_SECRET (npm run schwab:keys).
@@ -55,7 +56,7 @@ const quoteLines = (text) =>
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
-// ---- password (HTTP Basic auth; the browser asks once and remembers) ----
+// ---- password over HTTP Basic auth (scripts only; browsers use the sign-in cookie below) ----
 function authorized(req, env) {
   const header = req.headers.get("Authorization") || "";
   if (!header.startsWith("Basic ")) return false;
@@ -567,16 +568,68 @@ async function handleGuest(req, env) {
   return new Response("Not allowed", { status: 403 });
 }
 
+// ---- browser sign-in: cookie "jsess" = who.expiry.signature. The signature key is that person's own password, so changing
+// a password or removing a guest signs them out everywhere. Owner = "owner"; guests = their name.
+const SESSION_DAYS = 30;
+const guestPairs = (env) => String(env.GUEST_LOGINS || "").split(",").map((x) => x.trim()).filter((x) => x.includes(":"));
+const secretFor = (env, who) => (who === "owner" ? env.JOURNAL_PASSWORD : guestPairs(env).find((p) => p.split(":")[0] === who));
+function same(a, b) {
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0);
+  return diff === 0;
+}
+async function sign(secret, text) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("jsess:" + secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text))), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function sessionUser(req, env) {
+  const m = (req.headers.get("Cookie") || "").match(/(?:^|;\s*)jsess=([A-Za-z0-9_-]+)\.(\d+)\.([0-9a-f]{64})/);
+  if (!m || !(+m[2] > Date.now())) return null;
+  const secret = secretFor(env, m[1]);
+  return secret && same(m[3], await sign(secret, m[1] + "." + m[2])) ? m[1] : null;
+}
+const cookie = (value, maxAge) => `jsess=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+const safeNext = (v) => (typeof v === "string" && /^\/(?![\/\\])/.test(v) && !/^\/(login|logout)/.test(v) ? v : "/");
+const attr = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function loginPage(next, message = "", status = 200) {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Sign in</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px system-ui,sans-serif;background:#0b0e14;color:#e7ebee}form{width:min(320px,calc(100vw - 32px));display:grid;gap:10px;background:#141821;border:1px solid #2a2f3a;border-radius:12px;padding:22px}h1{margin:0 0 4px;font-size:19px}label{display:grid;gap:4px;font-size:13px;color:#9aa6ae}input{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid #2a2f3a;background:#0b0e14;color:#e7ebee}button{font:inherit;font-weight:700;padding:10px;border:0;border-radius:8px;background:#f5b83d;color:#111;cursor:pointer}p{margin:0;color:#f87171;font-size:13px}</style></head>
+<body><form method="post" action="/login"><h1>Sign in</h1>${message ? `<p role="alert">${attr(message)}</p>` : ""}<input type="hidden" name="next" value="${attr(next)}">
+<label>Username<input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="owner: leave blank or anything"></label>
+<label>Password<input name="pass" type="password" autocomplete="current-password" required autofocus></label><button type="submit">Sign in</button></form></body></html>`,
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+async function signIn(req, env) {
+  const form = await req.formData().catch(() => null);
+  const user = String((form && form.get("user")) || "").trim().toLowerCase(), typed = String((form && form.get("pass")) || ""), pass = typed.trim();
+  const next = safeNext(form && form.get("next"));
+  const who = pass && (same(typed, env.JOURNAL_PASSWORD) || same(pass, env.JOURNAL_PASSWORD)) ? "owner"
+    : (guestPairs(env).find((p) => same(user + ":" + pass, p)) || "").split(":")[0] || null;
+  if (!who) {
+    await new Promise((r) => setTimeout(r, 800));   // slows down password guessing
+    return loginPage(next, "Wrong username or password.", 401);
+  }
+  const value = who + "." + (Date.now() + SESSION_DAYS * 864e5);
+  return new Response(null, { status: 303, headers: { Location: who === "owner" ? next : "/", "Set-Cookie": cookie(value + "." + (await sign(secretFor(env, who), value)), SESSION_DAYS * 86400), "Cache-Control": "no-store" } });
+}
+
 export default {
   async fetch(req, env) {
     if (!env.JOURNAL_PASSWORD) {
       return new Response("Journal is locked: set a password first with  npm run password  then  npm run deploy  (in the cloud folder)", { status: 503 });
     }
-    if (!authorized(req, env) && !(await shotPass(req, env))) {
-      if (guestUser(req, env)) {
+    const url = new URL(req.url);
+    if (url.pathname === "/logout") return new Response(null, { status: 303, headers: { Location: "/login", "Set-Cookie": cookie("", 0), "Cache-Control": "no-store" } });
+    if (url.pathname === "/login") return req.method === "POST" ? signIn(req, env) : loginPage(safeNext(url.searchParams.get("next")));
+    // a browser's remembered Basic password is ignored, otherwise "Sign out" wouldn't work
+    const script = !(req.headers.get("User-Agent") || "").startsWith("Mozilla");
+    const who = (await sessionUser(req, env)) || (script && authorized(req, env) ? "owner" : null) || (script ? guestUser(req, env) : null);
+    if (who !== "owner" && !(await shotPass(req, env))) {
+      if (who) {
         try { return await handleGuest(req, env); } catch (err) { console.error(err); return json({ ok: false, error: "server error" }, 500); }
       }
-      return new Response("Password required", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Trade journal", charset="UTF-8"' } });
+      if (!script && req.method === "GET" && !url.pathname.startsWith("/api/")) return loginPage(safeNext(url.pathname + url.search));
+      return new Response("Password required", { status: 401, headers: script ? { "WWW-Authenticate": 'Basic realm="Trade journal", charset="UTF-8"' } : {} });
     }
     try {
       return await handle(req, env);
