@@ -643,8 +643,8 @@ export default {
         const c = await (await fetch(`https://discord.com/api/v10/channels/${chId}`, { headers: { Authorization: "Bot " + env.DISCORD_BOT_TOKEN } })).json();
         return json({ name: c.name, type: c.type, last_message_id: c.last_message_id, guild: c.guild_id, count: Array.isArray(msgs) ? msgs.length : msgs });
       }
-      // full=1 (training channel only): the whole text and chart image links, to study your analysis posts
-      if (url.searchParams.get("full") && url.searchParams.get("ch") === "training" && Array.isArray(msgs))
+      // full=1 (your plan and training channels): the whole text and chart image links, to study your analysis posts
+      if (url.searchParams.get("full") && (chId === env.DISCORD_CHANNEL_ID || chId === env.TRAINING_CHANNEL_ID) && Array.isArray(msgs))
         return json(msgs.map((m) => ({ at: m.timestamp, author: m.author && m.author.username, content: m.content || "", images: (m.attachments || []).map((a) => a.url) })));
       return json(Array.isArray(msgs) ? msgs.map((m) => ({ at: m.timestamp, et: et(Date.parse(m.timestamp)), author: m.author && m.author.username, len: (m.content || "").length, start: (m.content || "").slice(0, 60), embeds: (m.embeds || []).length, attachments: (m.attachments || []).length })) : msgs);
     }

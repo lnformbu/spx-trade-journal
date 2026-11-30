@@ -1,5 +1,5 @@
 <!--
-  SPX Trade Journal SPY/SPX options
+  90-Day Reset — Lenon SPY/SPX options
   Served by server.js; every change is saved to trades.json (same format as before:
   id, date, ticker, strike, cp, exp, entry, exit, qty, mult, pattern, grade, notes).
 
@@ -672,6 +672,7 @@
   .toast.show{opacity:1;transform:translate(-50%,0);pointer-events:auto;}
   .toast button{background:none;border:none;color:var(--accent);font-weight:700;cursor:pointer;padding:2px 4px;}
   .loading{grid-column:1/-1;text-align:center;color:var(--ink-3);padding:40px;}
+.ch-setup{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.ch-setup[hidden]{display:none}.ch-setup .su{flex:1 1 280px;display:flex;flex-wrap:wrap;gap:2px 12px;padding:6px 10px;border:1px solid var(--line,#2a2f3a);border-left:4px solid #2ecc8c;border-radius:8px;font-size:12.5px}.ch-setup .su.p{border-left-color:#f05a6e}.ch-setup .su>b{width:100%}
 </style>
 </head>
 <body>
@@ -829,6 +830,7 @@
             </div></div>
           <div class="chips mini" id="bdChips" aria-live="polite"></div>
           <div class="lean" id="chLean" aria-live="polite" hidden></div>
+          <div class="ch-setup" id="chSetup" aria-live="polite" hidden></div>
           <div class="ch-row" id="chRow">
             <div class="ch-left">
               <div class="ch-next-wrap"><div id="spxChart" class="spx-chart"></div><div id="chNext" class="ch-next" hidden></div></div>
@@ -1592,11 +1594,33 @@
   const planKey=()=>{ const st=(botRes&&botRes.state)||{}; return st.plan?String(st.plan.at||""):""; };
   const planHidden=()=>{ try{ const h=JSON.parse(localStorage.getItem("planHidden")||"{}"); return h.key===planKey()?h:{key:planKey()}; }catch(e){ return {key:planKey()}; } };
   function hidePlan(ids){ const h=planHidden(); ids.forEach(id=>h[id]=1); try{ localStorage.setItem("planHidden",JSON.stringify(h)); }catch(e){} if(ids.includes(selAt)) selAt=null; renderChart(); }
+  // the day's CALL and PUT setup from the posted plan, in SPX: entry = the plan's "If ..." condition (all parts met: highest for calls,
+  // lowest for puts), targets = the plan's targets beyond the entry, filled up with the next ATR levels
+  function planSetups(){ const st=(botRes&&botRes.state)||{}, PL=st.plan&&st.plan.parsed, L=st.levelsSPX; if(!PL||!L||!st.ratio) return [];
+    const atr=L.atrLevels||{};
+    const spxOf=(t,dir)=>{ if(t.spx) return +t.spx; if(t.ref){ let k=t.ref; if(k==="mid") k=dir==="bear"?"-0.618":"+0.618"; if(k==="1atr") k=dir==="bear"?"-1":"+1"; const v=k in atr?atr[k]:L[k]; return v==null?null:+v; }
+      return t.px?(PL.ticker==="SPY"?t.px*st.ratio:+t.px):null; };
+    return ["bull","bear"].map(dir=>{ const up=dir==="bull", d=up?1:-1, sc=(PL.scenarios||[]).find(x=>x.dir===dir);
+      const cond=sc?(sc.condition||[]).map(t=>spxOf(t,dir)).filter(v=>v!=null&&isFinite(v)):[];
+      const entry=cond.length?(up?Math.max(...cond):Math.min(...cond)):atr[up?"+0.236":"-0.236"];
+      if(entry==null||!isFinite(entry)) return null;
+      const beyond=v=>v!=null&&isFinite(v)&&(v-entry)*d>3, targets=[];
+      const take=v=>{ if(targets.length<2&&beyond(v)&&!targets.some(x=>Math.abs(x-v)<=3)) targets.push(v); };
+      (sc?sc.targets||[]:[]).map(t=>spxOf(t,dir)).filter(beyond).sort((x,y)=>(x-y)*d).forEach(take);
+      ["0.236","0.382","0.618","1"].forEach(f=>take(atr[(up?"+":"-")+f]));
+      targets.sort((x,y)=>(x-y)*d);
+      return {dir,up,name:up?"CALL":"PUT",entry,targets,strike:up?PL.spxCall:PL.spxPut,fromPlan:cond.length>0}; }).filter(Boolean); }
   function planLines(){ if(!/m$|h$/.test(chTf)||!isSPX()) return []; const st=(botRes&&botRes.state)||{}, PL=st.plan&&st.plan.parsed, h=planHidden(); if(!PL) return [];
-    const idea=(PL.levels||[]).filter(x=>x.spx).map((x,i)=>["plan:lv"+i,"Plan "+x.type+" (idea)",x.spx]);
-    return [...idea].filter(([id,,v])=>v!=null&&isFinite(+v)&&!h[id]).map(([at,label,price])=>({at,label,price:+price,plan:true})); }
+    const set=planSetups().flatMap(x=>{ const k=x.up?"call":"put", c=x.up?"#2ecc8c":"#f05a6e";
+      return [["plan:"+k,x.name+" entry",x.entry,c,0],...x.targets.map((v,i)=>["plan:"+k+(i+1),x.name+" target "+(i+1),v,c,2])]; });
+    const idea=(PL.levels||[]).filter(x=>x.spx).map((x,i)=>["plan:lv"+i,"Plan "+x.type+" (idea)",x.spx,"#f5a524",0]);
+    return [...set,...idea].filter(([id,,v])=>v!=null&&isFinite(+v)&&!h[id]).map(([at,label,price,color,style])=>({at,label,price:+price,color,style,plan:true})); }
+  function renderSetup(){ const el=$("#chSetup"); if(!el) return; const S=isSPX()?planSetups():[]; el.hidden=!S.length; if(!S.length){ el.innerHTML=""; return; }
+    const n=v=>Math.round(v);
+    el.innerHTML=S.map(x=>`<div class="su ${x.up?"c":"p"}"><b>${x.name}S${x.strike?` · SPX ${esc(String(x.strike))}${x.up?"c":"p"}`:""}</b><span>Enter: 1-min candle closes ${x.up?"above":"below"} <b>${n(x.entry)}</b></span>`
+      +(x.targets.length?`<span>Take profit: <b>${x.targets.map(n).join("</b> then <b>")}</b></span>`:"")+`<span>Get out: closes back ${x.up?"below":"above"} ${n(x.entry)}</span></div>`).join(""); }
   function clearAll(){ const n=myLv.length+planLines().length; if(!n||!confirm(`Remove all ${n} lines from the chart? (your drawn lines are deleted for the bot too)`)) return;
-    selAt=null; hidePlan(["plan:call","plan:put"]); if(myLv.length) saveMine({clear:true}); }
+    selAt=null; hidePlan(planLines().map(x=>x.at)); if(myLv.length) saveMine({clear:true}); }
   function selectLine(at){ selAt=myLv.some(x=>x.at===at)||planLines().some(x=>x.at===at)?at:null; renderSel(); renderMine(); drawClouds(); }
   function renderSel(){ const el=$("#chSel"); if(!el) return; const it=myLv.find(x=>x.at===selAt), pl=planLines().find(x=>x.at===selAt);
     if(pl){ el.hidden=false; el.innerHTML=`<b>${esc(pl.label)} ${pl.price.toFixed(2)}</b><span class="hint">from today's plan</span><button type="button" data-a="del">🗑 Remove</button><button type="button" data-a="x">✕</button>`;
@@ -1857,11 +1881,11 @@
       add(Q.pc,"Q pivot",qc,2); add(Q.pc+0.382*Q.a,"Q GG",qc,2); add(Q.pc-0.382*Q.a,"Q GG",qc,2); } }
     const st=(botRes&&botRes.state)||{}, PL=st.plan&&st.plan.parsed, gx=(botRes&&botRes.greeks)||{};
     if(intra&&chSym==="SPY"&&botRes&&botRes.greeksSpy){ const gy=botRes.greeksSpy; gexLevels({...gy,lb:null},out[out.length-1].close).forEach(L=>add(L.price,(chClean?L.short:L.name)+" "+L.price,L.color,L.style)); }
-    if(intra&&isSPX()){ planLines().forEach(x=>add(x.price,x.label,x.at===selAt?"#ffd166":"#f5a524",0));
+    if(intra&&isSPX()){ planLines().forEach(x=>add(x.price,x.label,x.at===selAt?"#ffd166":x.color,x.style));
       gexLevels(gx,out[out.length-1].close).forEach(L=>add(L.price,(chClean?L.short:L.name)+" "+Math.round(L.price),L.color,L.style)); }
     myLines={}; (isSPX()?myLv:[]).filter(x=>!x.type).forEach(x=>{ add(+x.price,"➖ "+x.label,x.at===selAt?"#ffd166":"#ff9f43",x.at===selAt?0:1); myLines[x.at]=spxLines[spxLines.length-1]; });
     trendSer.forEach(sr=>spxChart.removeSeries(sr)); trendSer=[]; trendMap={}; drawClouds();
-    renderMine(); renderSel(); drawPosLines(); drawLbLines();
+    renderMine(); renderSel(); renderSetup(); drawPosLines(); drawLbLines();
     // the bot's SPX signals as arrows (intraday charts)
     let ms=[]; markTxt={};
     if(intra&&isSPX()){ const N={"1m":1,"3m":3,"10m":10,"1h":60,"4h":240}[chTf], times=new Set(out.map(b=>b.time));
