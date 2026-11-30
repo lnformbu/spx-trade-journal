@@ -11,14 +11,15 @@ workers_dev = true
 crons = ["* 8-22 * * MON-FRI", "* 13-21 * * MON-FRI", "*/1 13-21 * * MON-FRI"]
 
 [vars]
-# Discord channel #spx-plan (the morning plan)
-DISCORD_CHANNEL_ID = "1570642139841302568"
+# Your Discord channel IDs (Developer Mode -> right-click a channel -> Copy Channel ID)
+# plan channel (morning plans)
+DISCORD_CHANNEL_ID = "000000000000000000"
 # Discord channel #spx-training (Setup: / Idea: / Lesson: posts + Result: replies)
-TRAINING_CHANNEL_ID = "1570664285858828319"
+TRAINING_CHANNEL_ID = "000000000000000000"
 # Discord channel #signals (alerts)
-SIGNALS_CHANNEL_ID = "1570647716810194984"
+SIGNALS_CHANNEL_ID = "000000000000000000"
 # a second channel that gets a copy of every alert posted to #signals (empty = off)
-COPY_CHANNEL_ID = ""
+COPY_CHANNEL_ID = "000000000000000000"
 # what it gets: "lb" = leaderboard shakeout alerts only (incoming + watch), "spx" = every SPX alert, "all" = everything
 COPY_FILTER = "lb"
 # Anchored VWAP start (New York time), as in your thinkorswim study
@@ -31,7 +32,7 @@ PAPER_SIGNALS = "bubbles"
 CONTRACT_BAND = "5-9"
 
 # the journal (chart pictures for SPX paper buys are taken from its chart)
-JOURNAL_URL = "https://spx-journal.pages.dev"
+JOURNAL_URL = "https://your-journal.pages.dev"
 
 # Cloudflare's headless browser (Browser Rendering, free plan: ~10 browser-minutes a day): chart pictures for Discord
 [browser]
@@ -41,8 +42,8 @@ binding = "BROWSER"
 [ai]
 binding = "AI"
 
-# same database as the journal
+# same database as the journal (copy database_id from ../cloud/wrangler.toml)
 [[d1_databases]]
 binding = "DB"
 database_name = "spx-journal"
-database_id = "29dad2bc-d4a9-41fa-8ebb-13ffd2cd2788"
+database_id = "00000000-0000-0000-0000-000000000000"
