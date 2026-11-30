@@ -11,26 +11,27 @@ workers_dev = true
 crons = ["* 8-22 * * MON-FRI", "* 13-21 * * MON-FRI", "*/1 13-21 * * MON-FRI"]
 
 [vars]
-# Your Discord channel IDs (Developer Mode -> right-click a channel -> Copy Channel ID)
-# plan channel (morning plans)
-DISCORD_CHANNEL_ID = "000000000000000000"
+# Discord channel #spx-plan (the morning plan)
+DISCORD_CHANNEL_ID = "1570642139841302568"
 # Discord channel #spx-training (Setup: / Idea: / Lesson: posts + Result: replies)
-TRAINING_CHANNEL_ID = "000000000000000000"
+TRAINING_CHANNEL_ID = "1570664285858828319"
 # Discord channel #signals (alerts)
-SIGNALS_CHANNEL_ID = "000000000000000000"
+SIGNALS_CHANNEL_ID = "1570647716810194984"
 # a second channel that gets a copy of every alert posted to #signals (empty = off)
-COPY_CHANNEL_ID = "000000000000000000"
+COPY_CHANNEL_ID = ""
 # what it gets: "lb" = leaderboard shakeout alerts only (incoming + watch), "spx" = every SPX alert, "all" = everything
 COPY_FILTER = "lb"
 # Anchored VWAP start (New York time), as in your thinkorswim study
 AVWAP_ANCHOR = "2026-10-27 09:30"
 # option underlyings the paper trader trades (comma-separated). SPX only until the results prove it; then e.g. "$SPX,TSLA"
 PAPER_TICKERS = "$SPX"
+# "bubbles" = the paper account trades only the 1m / 3m C / P reversal bubbles; "" = every tradable setup, as before
+PAPER_SIGNALS = "bubbles"
 # SPX alert contracts are kept in this premium range (dollars per share); "0-0" turns it off
 CONTRACT_BAND = "5-9"
 
 # the journal (chart pictures for SPX paper buys are taken from its chart)
-JOURNAL_URL = "https://your-journal.pages.dev"
+JOURNAL_URL = "https://spx-journal.pages.dev"
 
 # Cloudflare's headless browser (Browser Rendering, free plan: ~10 browser-minutes a day): chart pictures for Discord
 [browser]
@@ -40,8 +41,8 @@ binding = "BROWSER"
 [ai]
 binding = "AI"
 
-# same database as the journal (copy database_id from ../cloud/wrangler.toml)
+# same database as the journal
 [[d1_databases]]
 binding = "DB"
 database_name = "spx-journal"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "29dad2bc-d4a9-41fa-8ebb-13ffd2cd2788"

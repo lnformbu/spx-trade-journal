@@ -10,6 +10,7 @@ import { etToMs } from "./time.js";
 import { resolvePlan, LEVEL_NAMES } from "./plan.js";
 import { patterns, atLevel } from "./patterns.js";
 import { famOf } from "./learn.js";
+import { reversalBubbles, bubbleTrend } from "./bubbles.js";
 import { chartShot } from "./shot.js";
 import { trackLines, lineStats, tfGroup, tfTol } from "./lines.js";
 import { trendScore, pullback21, pullback8, vomy, vomyRetest13, marketPivot, pbConfluence, orbBreak, ggPullback, barAtr, atrSnap, checklist10, breakout1m, trendBreak, stepProb } from "./setups.js";
@@ -564,6 +565,36 @@ export async function runSignals(env, deps, { force = false, dry = false, half =
 **Entry:** ~${r2(c0)} · **Stop:** ${r2(stop)} (${r2(risk)} pts, the last 10 bars' ${up ? "low" : "high"}) · **Target:** 2R ${r2(tgt)}, or ride until the ${N}m 8/21 cloud flips back`
               + `
 ${stat}`,
+          });
+        }
+      }
+      // ---- C / P REVERSAL BUBBLES on 1m / 3m (user 11/30: "trade only the signals from the 1 and 3mins chart. puts when puts
+      // bubble comes on and calls when call signal comes on"). Same logic as the thinkorswim study and the journal chart, with the
+      // 10m + 1h trend. Bought the moment the bubble first shows (it can still repaint); out past the turn or on the opposite bubble.
+      // Live-style test (scripts/bubble-live-test.mjs, 41 days, SPX points): 3m +0.47R (104 trades), 1m 0.00R (258).
+      if (env.PAPER_SIGNALS === "bubbles" && sym === "$SPX" && t.min >= OPEN + 6 && t.min < 940) {
+        const day1 = done.filter((b) => { const mm = et(b.datetime).min; return mm >= OPEN && mm < CLOSE; });
+        const h10 = (await history(token, { symbol: sym, frequencyType: "minute", frequency: "10", startDate: String(now - 30 * 864e5), endDate: String(now), needExtendedHoursData: "false" }))
+          .filter((b) => { const mm = et(b.datetime).min; return mm >= OPEN && mm < CLOSE; });
+        const h60 = [];   // hourly candles on the 9:30 grid, like thinkorswim
+        for (const b of h10) {
+          const start = b.datetime - ((et(b.datetime).min - OPEN) % 60) * 60000, x = h60[h60.length - 1];
+          if (x && x.datetime === start) x.close = b.close; else h60.push({ datetime: start, close: b.close });
+        }
+        for (const [N, bars, atrRev] of [[1, day1, 3], [3, aggregate(day1, 3).filter((b) => b.datetime + 180000 <= now), 2]]) {
+          const win = bars.slice(-400), x = reversalBubbles(win, atrRev).at(-1);
+          if (!x || x.i < win.length - 2) continue;   // only a bubble that has just appeared
+          const up = x.call, dir = up ? "bull" : "bear";
+          if (bubbleTrend(h10, h60, win[x.i].datetime) !== (up ? 1 : -1)) continue;
+          const turn = win[x.pivot][up ? "low" : "high"], stop = r2(up ? turn - 0.5 : turn + 0.5);
+          if ((up ? c0 - stop : stop - c0) < 1) continue;
+          found.push({
+            kind: "setup", sym, key: `bub${N}m:${dir}:${win[x.pivot].datetime}`, once: true, why: true, color: up ? COLORS.bull : COLORS.bear,
+            track: { dir, entry: r2(c0), stop, target: null, needTrigger: false },
+            title: `🔵 SPX ${N}m ${up ? "C" : "P"} BUBBLE · ${up ? "CALLS ▲" : "PUTS ▼"} ${r2(c0)}`,
+            text: `${N}m ${up ? "C (call)" : "P (put)"} reversal bubble at ${r2(x.price)}, with the 10m and 1h trend ${up ? "up" : "down"}.`
+              + `\n**Entry:** ~${r2(c0)} · **Stop:** ${stop} (past the turn) · **Also out:** on the opposite bubble`
+              + `\n**Why:** a new ${N}m ${up ? "C" : "P"} bubble in the trend's direction. Bubbles repaint: this one can still move.`,
           });
         }
       }

@@ -27,7 +27,7 @@ const usd = (x) => (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2);
 // best families after every rule (replay): Vomy, 8 EMA ride, 10m checklist, ±1 ATR snap-back, 1m divergence, Golden Gate pullback/go, 21 EMA pullback
 export const CORE = new Set(["vomy", "pb8", "ckl10", "atr1", "div1m", "ggpb", "ggo", "pb21"]);
 // 11/17: "flip" (phase flip) is watch-only for the main account (11/13-16: 13% of its options green, avg -42%); the data collector still trades it
-const TRADED = new Set(["atrhold", "star", "squeeze", "box", "div1m", "cbox1m", "cbox3m", "plan-trigger", "plan-scenario", "pb21", "vomy", "orb", "orb1m", "flip1m", "orrt", "pb8", "ggo", "ggpb", "atr1", "ckl10"]);
+const TRADED = new Set(["atrhold", "star", "squeeze", "box", "div1m", "cbox1m", "cbox3m", "plan-trigger", "plan-scenario", "pb21", "vomy", "orb", "orb1m", "flip1m", "orrt", "pb8", "ggo", "ggpb", "atr1", "ckl10", "bub1m", "bub3m"]);
 // experimental families: graded on the scorecard and collected by the data book, but only a style with exp:true trades them
 const EXP_FAMS = new Set(["tlbrk"]);
 const EOD_FAMS = new Set(["eodplan", "eodshake", "eodfade", "maxpain", "lbinc", "lbshake"]);
@@ -168,34 +168,38 @@ export function gate(b, cfg, cand, t, now, events = [], model = null, gx = null)
   // DATA COLLECTOR: every signal with a contract, 9:32-3:55, no risk / count / window rules (training + forward-test data)
   if (cfg.collect || cfg.test) return t.min < 572 ? "before 9:32" : t.min >= 955 ? "no new entries after 3:55" : null;
   if (cand.blocked) return cand.blocked;
+  // wrangler PAPER_SIGNALS = "bubbles" (user 11/30): the account trades only the C / P bubbles, every one of them. The clock,
+  // window and positioning filters don't apply; the risk limits (daily loss / target, 20 trades, 4 losses, events) still do.
+  const bub = !!cfg.only && cfg.only.includes(cand.fam);
+  if (cfg.only && !bub) return "only the 1m / 3m C / P bubble signals are traded";
   if (!TRADED.has(cand.fam) && !(EXP_FAMS.has(cand.fam) && cfg.exp)) return "not a tradable setup";
   if (t.min < 573) return "before 9:33 (opening range)";
   if (t.min >= 955) return "no new entries after 3:55";
-  if (t.min < 600 && cand.fam !== "orb" && cand.fam !== "orb1m" && cand.fam !== "ggo" && !(cand.fam === "star" && cand.grade === "A+")) return "opening window (9:33-10:00): only ORB breaks and A+ cards";
+  if (!bub && t.min < 600 && cand.fam !== "orb" && cand.fam !== "orb1m" && cand.fam !== "ggo" && !(cand.fam === "star" && cand.grade === "A+")) return "opening window (9:33-10:00): only ORB breaks and A+ cards";
   // PDF 16 check (replay): after 3:30 signals averaged −0.09R; only A/A+ cards held up (+0.13R, 49), the rest −0.17R (139)
-  if (t.min >= 900 && !EOD_FAMS.has(cand.fam) && !hi) return "after 3:00: no new entries except EOD / leaderboard plays (11/13-16: 4% of 3-4 PM signals went green)";
+  if (!bub && t.min >= 900 && !EOD_FAMS.has(cand.fam) && !hi) return "after 3:00: no new entries except EOD / leaderboard plays (11/13-16: 4% of 3-4 PM signals went green)";
   // QuantConnect 2025 on real SPXW 0DTE: core setups entered 2:00-4:00 lost 46% of the premium on average (29 trades, PF 0.47)
-  if (t.min >= 840 && cand.fam !== "star" && !hi) return "afternoon window (after 2:00): only A/A+ cards (0DTE decay)";
+  if (!bub && t.min >= 840 && cand.fam !== "star" && !hi) return "afternoon window (after 2:00): only A/A+ cards (0DTE decay)";
   // Kill the Leaderboard risk rule: EOD trades come out of the day's profits only
-  if (t.min >= 930 && !(d.pnl > 0)) return "end of day: profits only (this book is not green today)";
+  if (!bub && t.min >= 930 && !(d.pnl > 0)) return "end of day: profits only (this book is not green today)";
   // event days (your plan's "Event:" line): no entries 15 min either side; a pre-market event = A+ only until 9:45
   const ev = events.find((e) => t.min >= e.min - 15 && t.min < e.min + 15);
   if (ev) return `${ev.name} at ${hhmm(ev.min)}: no entries 15 minutes either side`;
   const pre = events.find((e) => e.min < 570);
   if (pre && t.min < 585 && cand.grade !== "A+") return `${pre.name} day: A+ only until 9:45`;
-  if (cfg.fams === "core" && !CORE.has(cand.fam)) return "this style trades the core playbook only";
-  if (cfg.window === "morning" && t.min >= 690) return "this style trades mornings only";
+  if (!bub && cfg.fams === "core" && !CORE.has(cand.fam)) return "this style trades the core playbook only";
+  if (!bub && cfg.window === "morning" && t.min >= 690) return "this style trades mornings only";
   // midday 11:30-1:30 is traded too (user 2026-11-16: "take them, we are training"); only a style that asks for it skips midday
-  if (cfg.window === "nomidday" && t.min >= 690 && t.min < 810 && !(cand.fam === "star" && (cand.grade === "A+" || cand.score >= 90))) return "midday 11:30-1:30: A-grade (90+) only";
+  if (!bub && cfg.window === "nomidday" && t.min >= 690 && t.min < 810 && !(cand.fam === "star" && (cand.grade === "A+" || cand.score >= 90))) return "midday 11:30-1:30: A-grade (90+) only";
   if (d.done) return d.done;
-  if (cfg.positioning && !hi) { const pb = positionBlock(cand, gx); if (pb) return pb; }
+  if (!bub && cfg.positioning && !hi) { const pb = positionBlock(cand, gx); if (pb) return pb; }
   const dp = d.pnl - (d.base || 0), best = Math.max(0, (d.best || 0) - (d.base || 0));   // P/L since today's budget (re)start
   if (dp <= -0.2 * sb) return (d.done = "daily loss limit (−20%) reached");
   if (dp >= 0.25 * sb) return (d.done = "daily target (+25%) reached");
   if (best >= 0.10 * sb && dp < best / 2) return (d.done = "profit lock: gave back half of the day's best");
   if (d.trades >= 20) return "20 trades today";
   // Saty (8/19/2025 recap: "I overtraded... a normal 3-trade max day"): a style with softCap lets the 4th+ trade through only when it is high-probability
-  if (cfg.softCap && d.trades >= cfg.softCap && !hi) return `${cfg.softCap} trades done today: only high-probability setups after that (Saty's normal day is 3 trades max)`;
+  if (!bub && cfg.softCap && d.trades >= cfg.softCap && !hi) return `${cfg.softCap} trades done today: only high-probability setups after that (Saty's normal day is 3 trades max)`;
   if (d.consecLoss >= 4) return (d.done = "4 losses in a row");
   // no cooldown after a loss (user 2026-11-16, training: it blocked two +50-70% winners); the daily limit and 4-loss stop remain
   if (d.stopOuts.some((s) => s.sym === group(cand.sym) && s.dir === cand.dir && Math.abs(s.level - cand.uEntry) <= Math.abs(cand.uEntry) * 0.0008)) return "already stopped out at this level in this direction";
@@ -382,7 +386,9 @@ Test book ${usd(b.balance)} · paper only`,
       // user rule (11/17): once it has doubled (+100%), it never gives that back: the stop sits at +100% at least
       if (bestPct >= 1) pos.stop = Math.max(pos.stop, r2(E * 2));
       if (yourStop != null) pos.stop = yourStop;
-      const opp = cfg.collect ? null : candidates.find((c) => !c.blocked && group(c.sym) === group(pos.under) && c.dir !== pos.dir && decide(model, c).ok);
+      // bubble mode: the opposite bubble closes it (a 3m trade ignores the faster 1m bubbles)
+      const opp = cfg.collect ? null : candidates.find((c) => !c.blocked && group(c.sym) === group(pos.under) && c.dir !== pos.dir
+        && (cfg.only ? cfg.only.includes(c.fam) && !(pos.fam === "bub3m" && c.fam === "bub1m") : decide(model, c).ok));
       // rejected at a level: the ticker reached a key level beyond the entry, then gave back half the move while the option is green
       if (u != null) {
         const nb = bull ? Math.max(pos.bestU ?? u, u) : Math.min(pos.bestU ?? u, u);
@@ -543,7 +549,7 @@ ${o.botManage ? "The bot manages the exits (its stops, targets and structure exi
     if (g) { log(b, t, "skipped", c.title, g); continue; }
     if (b.positions.length >= SLOTS) { log(b, t, "skipped", c.title, `${SLOTS} positions already open`); continue; }
     if (conflict(c.sym, c.dir)) { log(b, t, "skipped", c.title, `opposite side already open (${conflict(c.sym, c.dir).label})`); continue; }
-    const d = cfg.collect || cfg.test ? { ok: true, est: null, why: "" } : decide(model, c);
+    const d = cfg.collect || cfg.test || cfg.only ? { ok: true, est: null, why: "" } : decide(model, c);
     if (!d.ok) { log(b, t, "skipped", c.title, d.why); continue; }
     if (c.needTrigger) {
       if (b.pending.some((p) => group(p.sym) === group(c.sym) && p.dir === c.dir)) continue;
@@ -653,10 +659,11 @@ export async function runPaper(env, deps, { candidates = [], events = [], kl = {
     await writeJSON(env, "paper:trades", tr);
   }
 
-  await stepBook(acct, champ, { ...X, champion: true, orders, fills });
+  const only = env.PAPER_SIGNALS === "bubbles" ? ["bub1m", "bub3m"] : null;
+  await stepBook(acct, { ...champ, only }, { ...X, champion: true, orders, fills });
   { const keep = new Set(ordersAll.map((o) => o.id)); for (const k of Object.keys(fills)) if (!keep.has(k)) delete fills[k]; await writeJSON(env, "paper:fills", fills); }
   for (const x of Object.values(ch.books)) {
-    try { await stepBook(x.book, x.cfg, { ...X, champion: false }); } catch (e) { console.error("challenger", x.cfg.id, e); }
+    try { await stepBook(x.book, { ...x.cfg, only }, { ...X, champion: false }); } catch (e) { console.error("challenger", x.cfg.id, e); }
   }
   try { await stepBook(data, dataCfg, { ...X, candidates: allCands, champion: false }); } catch (e) { console.error("data collector", e); }
   if (testBook) {
