@@ -673,6 +673,7 @@
   .toast button{background:none;border:none;color:var(--accent);font-weight:700;cursor:pointer;padding:2px 4px;}
   .loading{grid-column:1/-1;text-align:center;color:var(--ink-3);padding:40px;}
 .ch-setup{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}.ch-setup[hidden]{display:none}.ch-setup .su{flex:1 1 280px;display:flex;flex-wrap:wrap;gap:2px 12px;padding:6px 10px;border:1px solid var(--line,#2a2f3a);border-left:4px solid #2ecc8c;border-radius:8px;font-size:12.5px}.ch-setup .su.p{border-left-color:#f05a6e}.ch-setup .su>b{width:100%}
+.ch-trend{font-size:12.5px;font-weight:600;margin:6px 0;padding:4px 10px;border:1px solid var(--line,#2a2f3a);border-left:4px solid #8a8f98;border-radius:8px}.ch-trend.c{border-left-color:#2ecc8c}.ch-trend.p{border-left-color:#f05a6e}.ch-trend[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -814,6 +815,7 @@
               <button class="btn ch-draw" id="chPaneGx" type="button" aria-pressed="true" title="Show / hide the greek exposure panel next to the chart">Γ Greeks</button>
               <button class="btn ch-draw" id="chPaneLb" type="button" aria-pressed="true" title="Show / hide the leaderboard panel next to the chart">🏆 Leaderboard</button>
               <button class="btn ch-draw" id="chTheme" type="button" aria-pressed="false" title="White chart background (like TradingView light)">☀ Light</button>
+              <button class="btn ch-draw" id="chBub" type="button" aria-pressed="true" title="C / P reversal bubbles (your thinkorswim study). With trend: only those agreeing with the two higher timeframes. All: every turn. Off.">🔵 C/P: with trend</button>
               <button class="btn ch-draw" id="chLbl" type="button" aria-pressed="true" title="Clean: no text on signal arrows (hover one to read it), only the key ATR labels">🏷 Labels: clean</button>
               <details class="ch-tools" id="chTools">
                 <summary class="btn ch-draw" id="chToolsBtn">✏️ Tools ▾</summary>
@@ -831,6 +833,7 @@
           <div class="chips mini" id="bdChips" aria-live="polite"></div>
           <div class="lean" id="chLean" aria-live="polite" hidden></div>
           <div class="ch-setup" id="chSetup" aria-live="polite" hidden></div>
+          <div class="ch-trend" id="chTrend" aria-live="polite" hidden></div>
           <div class="ch-row" id="chRow">
             <div class="ch-left">
               <div class="ch-next-wrap"><div id="spxChart" class="spx-chart"></div><div id="chNext" class="ch-next" hidden></div></div>
@@ -1463,6 +1466,50 @@
   function stepper(periods,keyOfBar,atArr){ const at=atArr||atrSer(periods,14), ix=new Map(periods.map((p,i)=>[p.k,i])), last=periods[periods.length-1];
     return t=>{ const k=keyOfBar(t); if(k==null) return null; let i=ix.get(k); if(i==null){ if(last&&k>last.k) i=periods.length; else return null; }
       return i>=1&&at[i-1]!=null?{pc:periods[i-1].close,a:at[i-1]}:null; }; }
+  // ---- C / P reversal bubbles: a port of files/tos/Reversal_Bubbles_8_13_21_48.ts (EMAs 8/13/21/48, ZigZag on EMA 5 of high / low).
+  // Like the thinkorswim study it REPAINTS: the newest turn can move or vanish; those are marked "?" until price has moved far enough.
+  const BUB_REV={"1m":3,"3m":2,"10m":2,"1h":2,"4h":2,"D":2};   // "atr reversal" per chart (higher = fewer bubbles)
+  function reversalBubbles(b,atrRev){ const n=b.length; if(n<20) return [];
+    const ph=emaA(b.map(x=>x.high),5), pl=emaA(b.map(x=>x.low),5), cl=b.map(x=>x.close);
+    const E=[8,13,21,48].map(k=>emaA(cl,k));
+    let atr=b[0].high-b[0].low; const rev=b.map((x,i)=>{ if(i){ const c=b[i-1].close, tr=Math.max(x.high-x.low,Math.abs(x.high-c),Math.abs(x.low-c)); atr+=(tr-atr)/5; } return Math.max(x.close*0.01/100,0.05,atrRev*atr); });
+    // zigzag turns; the last one (the current extreme) is not confirmed yet
+    const piv=[]; let dir=0, hi=0, lo=0;
+    for(let i=1;i<n;i++){
+      if(dir>=0&&ph[i]>=ph[hi]) hi=i;
+      if(dir<=0&&pl[i]<=pl[lo]) lo=i;
+      if(dir>=0&&i>hi&&ph[hi]-pl[i]>=rev[i]){ piv.push({i:hi,top:true,ok:true}); dir=-1; lo=i; }
+      else if(dir<=0&&i>lo&&ph[i]-pl[lo]>=rev[i]){ piv.push({i:lo,top:false,ok:true}); dir=1; hi=i; } }
+    if(dir) piv.push({i:dir>0?hi:lo,top:dir>0,ok:false});
+    // EMA state of the study (green/red when stacked, purple = mixed)
+    let bs=0, ss=0, pb=false, ps=false; const state=b.map((x,i)=>{ const [a,c,d,e]=E.map(v=>v[i]);
+      const buy=a>c&&c>d&&d>e&&x.low>a, sell=a<c&&c<d&&d<e&&x.high<a;
+      if(buy&&!pb&&!(a<=c)) bs=1; else if(bs&&a<=c) bs=0;
+      if(sell&&!ps&&!(a>=c)) ss=1; else if(ss&&a>=c) ss=0;
+      pb=buy; ps=sell; return bs?1:ss?2:3; });
+    const out=[];
+    piv.forEach((v,k)=>{ const end=k+1<piv.length?piv[k+1].i:n-1;
+      for(let j=v.i+1;j<=end;j++){ if(v.top?ph[j]<ph[v.i]:pl[j]>pl[v.i]){ out.push({i:j,call:!v.top,price:v.top?b[j].high:b[j].low,purple:state[j]===3,confirmed:v.ok}); break; } } });
+    return out; }
+  // trend of the two higher timeframes for each chart bar (EMA 8 vs 21 on the higher bar BEFORE the one holding it), +1 / -1 / 0 = they disagree
+  async function bubbleTrend(b){ const big=chTf==="1h"||chTf==="4h"||chTf==="D", tfs=chTf==="D"?["D","D"]:chTf==="4h"?["4h","D"]:big?["1h","D"]:["10m","1h"];
+    const one=async tf=>{ const h=await tfBars(tf), cl=h.map(x=>x.close), a=emaA(cl,8), c=emaA(cl,21); let j=-1;
+      const keyOf=t=>typeof t==="number"&&tf==="D"?new Date(t*1000).toISOString().slice(0,10):t;
+      return b.map(x=>{ const t=keyOf(x.time); while(j+1<h.length&&h[j+1].time<=t) j++; return j>0?a[j-1]>c[j-1]:null; }); };
+    const A=await one(tfs[0]), B=await one(tfs[1]);
+    return {names:tfs,A,B,dir:A.map((v,i)=>v===true&&B[i]===true?1:v===false&&B[i]===false?-1:0)}; }
+  let bubMode="trend"; try{ bubMode=localStorage.getItem("bubMode")||"trend"; }catch(e){}
+  const bubBtn=$("#chBub"), bubSync=()=>{ if(bubBtn){ bubBtn.textContent="🔵 C/P: "+({trend:"with trend",all:"all",off:"off"})[bubMode]; bubBtn.setAttribute("aria-pressed",String(bubMode!=="off")); } }; bubSync();
+  if(bubBtn) bubBtn.addEventListener("click",()=>{ bubMode={trend:"all",all:"off",off:"trend"}[bubMode]||"trend"; try{ localStorage.setItem("bubMode",bubMode); }catch(e){} bubSync(); renderChart(false); });
+  async function bubbleMarkers(out){ const el=$("#chTrend"); if(el) el.hidden=true;
+    if(bubMode==="off"||!BUB_REV[chTf]) return [];
+    const T=await bubbleTrend(out), n=out.length-1, daily=chTf==="D";
+    if(el){ const w=v=>v==null?"?":v?"UP":"DOWN", d=T.dir[n]; el.hidden=false; el.className="ch-trend "+(d>0?"c":d<0?"p":"");
+      el.textContent=(daily?`Daily ${w(T.A[n])}`:`${T.names[0]} ${w(T.A[n])} | ${T.names[1]==="D"?"Daily":T.names[1]} ${w(T.B[n])}`)+" → "+(d>0?"CALLS only":d<0?"PUTS only":"STAND ASIDE")+"   ·   C = call turn, P = put turn, ? = not confirmed, can still vanish"; }
+    const lastDay=/m$/.test(chTf)?Math.floor(out[n].time/86400):null;   // 1m / 3m / 10m: the latest day only, like the study
+    return reversalBubbles(out,BUB_REV[chTf]).filter(x=>(lastDay==null||Math.floor(out[x.i].time/86400)===lastDay)&&(bubMode==="all"||daily||T.dir[x.i]===(x.call?1:-1)))
+      .map(x=>({time:out[x.i].time,position:x.call?"belowBar":"aboveBar",shape:x.call?"arrowUp":"arrowDown",color:x.purple?"#b07cc6":x.call?"#2ecc8c":"#f05a6e",
+        text:(x.call?"C ":"P ")+Math.round(x.price)+(x.confirmed?"":" ?")})); }
   async function modeLevels(mode){
     const nyToday=new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"});
     const group=(rows,keyOf)=>{ const out=[]; for(const [t,o,h,l,c] of rows){ const k=keyOf(dKey(t)), x=out[out.length-1];
@@ -1902,7 +1949,8 @@
       ms.forEach(m=>{ if(m.text) markTxt[m.time]=(markTxt[m.time]?markTxt[m.time]+"\n":"")+(m.shape==="arrowUp"?"▲ ":m.shape==="arrowDown"?"▼ ":"● ")+m.text; if(chClean) m.text=""; }); }
     // Pivot Ribbon conviction arrows (13/48 crosses), no labels (user 11/17: "take off the flip")
     for(let i=1;i<out.length;i++){ if(!ok(i)||!ok(i-1)) continue; const u0=E[13][i-1]>=E[48][i-1], u1=E[13][i]>=E[48][i]; if(u0!==u1) ms.push({time:out[i].time,position:u1?"aboveBar":"belowBar",color:chLight?"#1f2329":"#ffffff",shape:u1?"arrowUp":"arrowDown",size:0.6,text:""}); }
-    ms.sort((a,b)=>a.time-b.time); spxSeries.setMarkers(ms);
+    try{ ms.push(...await bubbleMarkers(out)); }catch(e){ console.error("bubbles",e); }
+    ms.sort((a,b)=>a.time<b.time?-1:a.time>b.time?1:0); spxSeries.setMarkers(ms);
     const ai=atrInfo, d$=v=>"$"+v.toFixed(2);
     try{ let a2=ai; if(ai&&ai.hi==null&&mode==="day"&&intra){ const dk=t=>new Date((t+etOff(t*1000))*1000).toISOString().slice(0,10), d0=dk(realT(out[out.length-1].time)), td=out.filter(x=>!x.eth&&dk(realT(x.time))===d0);
         if(td.length) a2={...ai,hi:Math.max(...td.map(x=>x.high)),lo:Math.min(...td.map(x=>x.low))}; }
