@@ -26,8 +26,8 @@ COPY_FILTER = "lb"
 AVWAP_ANCHOR = "2026-10-27 09:30"
 # option underlyings the paper trader trades (comma-separated). SPX only until the results prove it; then e.g. "$SPX,TSLA"
 PAPER_TICKERS = "$SPX"
-# "bubbles" = the paper account trades only the 1m / 3m C / P reversal bubbles; "" = every tradable setup, as before
-PAPER_SIGNALS = "bubbles"
+# winners list: the only setups the paper account trades and the only trade alerts posted to Discord ("" = everything)
+PAPER_SIGNALS = "bub3m,div1m,cbox1m,pb8,conv3m"
 # SPX alert contracts are kept in this premium range (dollars per share); "0-0" turns it off
 CONTRACT_BAND = "5-9"
 

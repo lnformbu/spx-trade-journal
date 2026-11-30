@@ -11,6 +11,7 @@ import { resolvePlan, LEVEL_NAMES } from "./plan.js";
 import { patterns, atLevel } from "./patterns.js";
 import { famOf } from "./learn.js";
 import { reversalBubbles, bubbleTrend } from "./bubbles.js";
+import { keepList } from "./keep.js";
 import { chartShot } from "./shot.js";
 import { trackLines, lineStats, tfGroup, tfTol } from "./lines.js";
 import { trendScore, pullback21, pullback8, vomy, vomyRetest13, marketPivot, pbConfluence, orbBreak, ggPullback, barAtr, atrSnap, checklist10, breakout1m, trendBreak, stepProb } from "./setups.js";
@@ -557,8 +558,9 @@ export async function runSignals(env, deps, { force = false, dry = false, half =
           found.push({
             kind: "setup", sym, key: `conv${N}m:${up ? "bull" : "bear"}:${t.date}:${crossAt}`, once: true, color: up ? COLORS.bull : COLORS.bear,
             track: { dir: up ? "bull" : "bear", entry: r2(c0), stop: r2(stop), target: r2(tgt), needTrigger: false },
-            noTradeWhy: "ribbon flip with conviction: watch only while it builds a live record (the data collector trades it)",
-            title: `🎯 SPX ${N}m RIBBON FLIP + CONVICTION · ${type} ${up ? "CALLS ▲" : "PUTS ▼"} ${r2(c0)} (watch)`,
+            // the 3m version is on the winners list (11/30 review of the bot's own records), so it trades when listed
+            noTradeWhy: keepList(env).includes(`conv${N}m`) ? undefined : "ribbon flip with conviction: watch only while it builds a live record (the data collector trades it)",
+            title: `🎯 SPX ${N}m RIBBON FLIP + CONVICTION · ${type} ${up ? "CALLS ▲" : "PUTS ▼"} ${r2(c0)}${keepList(env).includes(`conv${N}m`) ? "" : " (watch)"}`,
             text: `${N}m 13 EMA crossed ${up ? "above" : "below"} the 48 (conviction arrow) with the 8/21 fast cloud ${up ? "up" : "down"}`
               + ` · phase ${r2(osc[i])}${rev ? ` (was ${up ? "oversold" : "overbought"} in the last 20 bars: reversal)` : mom ? " (already running: momentum)" : " (turning early)"}.`
               + `
@@ -572,7 +574,7 @@ ${stat}`,
       // bubble comes on and calls when call signal comes on"). Same logic as the thinkorswim study and the journal chart, with the
       // 10m + 1h trend. Bought the moment the bubble first shows (it can still repaint); out past the turn or on the opposite bubble.
       // Live-style test (scripts/bubble-live-test.mjs, 41 days, SPX points): 3m +0.47R (104 trades), 1m 0.00R (258).
-      if (env.PAPER_SIGNALS === "bubbles" && sym === "$SPX" && t.min >= OPEN + 6 && t.min < 940) {
+      if (keepList(env).some((f) => f.startsWith("bub")) && sym === "$SPX" && t.min >= OPEN + 6 && t.min < 940) {
         const day1 = done.filter((b) => { const mm = et(b.datetime).min; return mm >= OPEN && mm < CLOSE; });
         const h10 = (await history(token, { symbol: sym, frequencyType: "minute", frequency: "10", startDate: String(now - 30 * 864e5), endDate: String(now), needExtendedHoursData: "false" }))
           .filter((b) => { const mm = et(b.datetime).min; return mm >= OPEN && mm < CLOSE; });
@@ -1856,8 +1858,12 @@ Contract idea: ${show(sym)} ${idea(list, dir)}` : ""}`,
     sent.push(alert);
     // user 11/18: only SPX signals post to Discord; the other tickers are still scored, learned from and paper traded (data collector)
     const spxOnly = a.sym === "$SPX" || /SPX/.test(a.title || "");
-    if (!dry && !spxOnly) alert.quiet = true;
-    if (!dry && spxOnly) {
+    // winners list (user 11/30: "add only winning trades / setups so we reduce noise"): a trade alert posts only if its setup is on
+    // the list and nothing blocks it. Everything else stays in the journal and is still traded by the data collector, so it can
+    // earn its way back. Your plan alerts and non-trade notices (open reading, trend day, Golden Gate) post as before.
+    const keep = keepList(env), muted = keep.length > 0 && !!a.track && a.kind !== "plan" && (!keep.includes(famOf(a.key)) || !!a.noTrade || !!a.vixAgainst);
+    if (!dry && (!spxOnly || muted)) alert.quiet = true;
+    if (!dry && spxOnly && !muted) {
       // LB shakeout alerts (user 11/18): picture of the chart + SPX greek exposure + leaderboard (journal ?shot=1&mode=lb)
       const shiftWhy = shiftGate(a, famOf(a.key), st, paperModel, t, now);
       if (shiftWhy) a.pic = { ...(a.pic || {}), mv: a.pic && a.pic.mv ? a.pic.mv : a.track && a.track.target != null ? `Expected shift ${a.track.dir === "bull" ? "UP" : "DOWN"} → ${a.track.target}` : String(a.title || "").replace(/^\W+/, "").split("·")[0].trim() };

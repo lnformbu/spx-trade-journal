@@ -8,6 +8,7 @@
 // CHALLENGERS ("paper:challengers"): the same signals at the same moments, each with ONE style change (exits, delta, hours, sizing),
 //   each on its own $2,000 book. After 20+ sessions, a challenger that clearly beats the champion takes over (runLearning).
 // Hard limits every style keeps: max loss 15% of the account per trade, −30% stop at most, daily limits, one position, 3:59 close.
+import { keepList } from "./keep.js";
 import { hhmm } from "./levels.js";
 import { post } from "./signals.js";
 import { chartShot } from "./shot.js";
@@ -27,7 +28,7 @@ const usd = (x) => (x < 0 ? "−$" : "$") + Math.abs(x).toFixed(2);
 // best families after every rule (replay): Vomy, 8 EMA ride, 10m checklist, ±1 ATR snap-back, 1m divergence, Golden Gate pullback/go, 21 EMA pullback
 export const CORE = new Set(["vomy", "pb8", "ckl10", "atr1", "div1m", "ggpb", "ggo", "pb21"]);
 // 11/17: "flip" (phase flip) is watch-only for the main account (11/13-16: 13% of its options green, avg -42%); the data collector still trades it
-const TRADED = new Set(["atrhold", "star", "squeeze", "box", "div1m", "cbox1m", "cbox3m", "plan-trigger", "plan-scenario", "pb21", "vomy", "orb", "orb1m", "flip1m", "orrt", "pb8", "ggo", "ggpb", "atr1", "ckl10", "bub1m", "bub3m"]);
+const TRADED = new Set(["atrhold", "star", "squeeze", "box", "div1m", "cbox1m", "cbox3m", "plan-trigger", "plan-scenario", "pb21", "vomy", "orb", "orb1m", "flip1m", "orrt", "pb8", "ggo", "ggpb", "atr1", "ckl10", "bub1m", "bub3m", "conv3m"]);
 // experimental families: graded on the scorecard and collected by the data book, but only a style with exp:true trades them
 const EXP_FAMS = new Set(["tlbrk"]);
 const EOD_FAMS = new Set(["eodplan", "eodshake", "eodfade", "maxpain", "lbinc", "lbshake"]);
@@ -168,10 +169,11 @@ export function gate(b, cfg, cand, t, now, events = [], model = null, gx = null)
   // DATA COLLECTOR: every signal with a contract, 9:32-3:55, no risk / count / window rules (training + forward-test data)
   if (cfg.collect || cfg.test) return t.min < 572 ? "before 9:32" : t.min >= 955 ? "no new entries after 3:55" : null;
   if (cand.blocked) return cand.blocked;
-  // wrangler PAPER_SIGNALS = "bubbles" (user 11/30): the account trades only the C / P bubbles, every one of them. The clock,
-  // window and positioning filters don't apply; the risk limits (daily loss / target, 20 trades, 4 losses, events) still do.
-  const bub = !!cfg.only && cfg.only.includes(cand.fam);
-  if (cfg.only && !bub) return "only the 1m / 3m C / P bubble signals are traded";
+  // wrangler PAPER_SIGNALS (user 11/30): the account trades only the setups on that list (keep.js). A listed C / P bubble skips the
+  // clock, window and positioning filters; the other listed setups keep them. Risk limits (daily loss / target, 20 trades,
+  // 4 losses, events) apply to everything.
+  if (cfg.only && !cfg.only.includes(cand.fam)) return "not on the winners list";
+  const bub = !!cfg.only && String(cand.fam).startsWith("bub");
   if (!TRADED.has(cand.fam) && !(EXP_FAMS.has(cand.fam) && cfg.exp)) return "not a tradable setup";
   if (t.min < 573) return "before 9:33 (opening range)";
   if (t.min >= 955) return "no new entries after 3:55";
@@ -549,7 +551,7 @@ ${o.botManage ? "The bot manages the exits (its stops, targets and structure exi
     if (g) { log(b, t, "skipped", c.title, g); continue; }
     if (b.positions.length >= SLOTS) { log(b, t, "skipped", c.title, `${SLOTS} positions already open`); continue; }
     if (conflict(c.sym, c.dir)) { log(b, t, "skipped", c.title, `opposite side already open (${conflict(c.sym, c.dir).label})`); continue; }
-    const d = cfg.collect || cfg.test || cfg.only ? { ok: true, est: null, why: "" } : decide(model, c);
+    const d = cfg.collect || cfg.test || (cfg.only && c.fam.startsWith("bub")) ? { ok: true, est: null, why: "" } : decide(model, c);
     if (!d.ok) { log(b, t, "skipped", c.title, d.why); continue; }
     if (c.needTrigger) {
       if (b.pending.some((p) => group(p.sym) === group(c.sym) && p.dir === c.dir)) continue;
@@ -659,7 +661,7 @@ export async function runPaper(env, deps, { candidates = [], events = [], kl = {
     await writeJSON(env, "paper:trades", tr);
   }
 
-  const only = env.PAPER_SIGNALS === "bubbles" ? ["bub1m", "bub3m"] : null;
+  const only = keepList(env).length ? keepList(env) : null;
   await stepBook(acct, { ...champ, only }, { ...X, champion: true, orders, fills });
   { const keep = new Set(ordersAll.map((o) => o.id)); for (const k of Object.keys(fills)) if (!keep.has(k)) delete fills[k]; await writeJSON(env, "paper:fills", fills); }
   for (const x of Object.values(ch.books)) {
