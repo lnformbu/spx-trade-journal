@@ -10,7 +10,7 @@ import { etToMs } from "./time.js";
 import { resolvePlan, LEVEL_NAMES } from "./plan.js";
 import { patterns, atLevel } from "./patterns.js";
 import { famOf } from "./learn.js";
-import { reversalBubbles, bubbleTrend } from "./bubbles.js";
+import { reversalBubbles, bubbleTrend, bubbleScore } from "./bubbles.js";
 import { keepList } from "./keep.js";
 import { chartShot } from "./shot.js";
 import { trackLines, lineStats, tfGroup, tfTol } from "./lines.js";
@@ -588,13 +588,17 @@ ${stat}`,
           if (!x || x.i < win.length - 2) continue;   // only a bubble that has just appeared
           const up = x.call, dir = up ? "bull" : "bear";
           if (bubbleTrend(h10, h60, win[x.i].datetime) !== (up ? 1 : -1)) continue;
+          // confluence (user 12/3: "i just don't want signals i want good confluence"): needs 3 of 5 on 1m, 2 of 5 on 3m;
+          // the higher the score the better both halves of the SPX test did (scripts/bubble-filter-test.mjs)
+          const sc = bubbleScore(win, x.i, up, D), need = Number(env.BUBBLE_MIN_SCORE_OVERRIDE) || (N === 1 ? 3 : 2);
+          if (sc.score < need) continue;
           const turn = win[x.pivot][up ? "low" : "high"], stop = r2(up ? turn - 0.5 : turn + 0.5);
           if ((up ? c0 - stop : stop - c0) < 1) continue;
           found.push({
             kind: "setup", sym, key: `bub${N}m:${dir}:${win[x.pivot].datetime}`, once: true, why: true, color: up ? COLORS.bull : COLORS.bear,
             track: { dir, entry: r2(c0), stop, target: null, needTrigger: false },
             title: `🔵 SPX ${N}m ${up ? "C" : "P"} BUBBLE · ${up ? "CALLS ▲" : "PUTS ▼"} ${r2(c0)}`,
-            text: `${N}m ${up ? "C (call)" : "P (put)"} reversal bubble at ${r2(x.price)}, with the 10m and 1h trend ${up ? "up" : "down"}.`
+            text: `${N}m ${up ? "C (call)" : "P (put)"} reversal bubble at ${r2(x.price)}, with the 10m and 1h trend ${up ? "up" : "down"}. Confluence ${sc.score}/5${sc.score > need ? " (strong)" : ""}.`
               + `\n**Entry:** ~${r2(c0)} · **Stop:** ${stop} (past the turn) · **Also out:** on the opposite bubble`
               + `\n**Why:** a new ${N}m ${up ? "C" : "P"} bubble in the trend's direction. Bubbles repaint: this one can still move.`,
           });

@@ -1505,11 +1505,26 @@
     if(bubMode==="off"||!BUB_REV[chTf]) return [];
     const T=await bubbleTrend(out), n=out.length-1, daily=chTf==="D";
     if(el){ const w=v=>v==null?"?":v?"UP":"DOWN", d=T.dir[n]; el.hidden=false; el.className="ch-trend "+(d>0?"c":d<0?"p":"");
-      el.textContent=(daily?`Daily ${w(T.A[n])}`:`${T.names[0]} ${w(T.A[n])} | ${T.names[1]==="D"?"Daily":T.names[1]} ${w(T.B[n])}`)+" → "+(d>0?"CALLS only":d<0?"PUTS only":"STAND ASIDE")+"   ·   C = call turn, P = put turn, ? = not confirmed, can still vanish"; }
+      el.textContent=(daily?`Daily ${w(T.A[n])}`:`${T.names[0]} ${w(T.A[n])} | ${T.names[1]==="D"?"Daily":T.names[1]} ${w(T.B[n])}`)+" → "+(d>0?"CALLS only":d<0?"PUTS only":"STAND ASIDE")+"   ·   dot = call/put turn that passes the confluence score (two dots = stronger), ? = not confirmed, can still vanish"; }
     const lastDay=/m$/.test(chTf)?Math.floor(out[n].time/86400):null;   // 1m / 3m / 10m: the latest day only, like the study
-    return reversalBubbles(out,BUB_REV[chTf]).filter(x=>(lastDay==null||Math.floor(out[x.i].time/86400)===lastDay)&&(bubMode==="all"||daily||T.dir[x.i]===(x.call?1:-1)))
-      .map(x=>({time:out[x.i].time,position:x.call?"belowBar":"aboveBar",shape:x.call?"arrowUp":"arrowDown",color:x.purple?"#b07cc6":x.call?"#2ecc8c":"#f05a6e",
-        text:(x.call?"C ":"P ")+Math.round(x.price)+(x.confirmed?"":" ?")})); }
+    // confluence score 0-5 (same five checks as the thinkorswim study / the bot): daily ATR trigger side, oscillator stretched, oscillator back out
+    // of the zone, side of the 48 EMA, side of today's open. 1m needs 3, 3m / 10m need 2; two dots = one more than that.
+    let sc=null, need=2;
+    if(/m$/.test(chTf)&&bubMode==="trend"){ need=chTf==="1m"?3:2;
+      const D=await tfBars("D"), dm=new Map(); let a=null; D.forEach((d,i)=>{ const p=D[i-1]; if(i){ const tr=Math.max(d.high-d.low,Math.abs(d.high-p.close),Math.abs(d.low-p.close)); a=a==null?(d.high-d.low):a+(tr-a)/14; dm.set(d.time,{pdc:p.close,atr:a}); } });
+      // note: dm holds the ATR through THAT day; the study uses yesterday's, so shift by one day
+      const keys=[...dm.keys()], lv=new Map(); keys.forEach((k,i)=>{ if(i) lv.set(k,{pdc:dm.get(k).pdc,atr:dm.get(keys[i-1]).atr}); });
+      const cl=out.map(x=>x.close), e21=emaA(cl,21), e48=emaA(cl,48); let ra=out[0].high-out[0].low;
+      const atr=out.map((x,k)=>{ if(k){ const c=out[k-1].close; ra+=(Math.max(x.high-x.low,Math.abs(x.high-c),Math.abs(x.low-c))-ra)/14; } return ra; });
+      const osc=emaA(cl.map((c,k)=>((c-e21[k])/(3*atr[k]))*100),3), dayOf=t=>Math.floor(t/86400);
+      sc=(i,call)=>{ const sg=call?1:-1, L=lv.get(new Date(out[i].time*1000).toISOString().slice(0,10)); let k0=i; while(k0>0&&dayOf(out[k0-1].time)===dayOf(out[i].time)) k0--;
+        const trig=L?(call?cl[i]>L.pdc+0.236*L.atr:cl[i]<L.pdc-0.236*L.atr):false, w=osc.slice(Math.max(0,i-12),i+1), st=call?Math.min(...w)<=-61.8:Math.max(...w)>=61.8;
+        let left=false; for(let k=Math.max(1,i-6);k<=i;k++) if(call?osc[k-1]<=-61.8&&osc[k]>-61.8:osc[k-1]>=61.8&&osc[k]<61.8) left=true;
+        return [trig,st,left,(cl[i]-e48[i])*sg>0,(cl[i]-out[k0].open)*sg>0].filter(Boolean).length; }; }
+    return reversalBubbles(out,BUB_REV[chTf]).filter(x=>(lastDay==null||Math.floor(out[x.i].time/86400)===lastDay)&&(bubMode==="all"||daily||T.dir[x.i]===(x.call?1:-1))&&(!sc||sc(x.i,x.call)>=need))
+      .map(x=>{ const n2=sc?sc(x.i,x.call):null;
+        return {time:out[x.i].time,position:x.call?"belowBar":"aboveBar",shape:x.call?"arrowUp":"arrowDown",color:x.purple?"#b07cc6":x.call?"#2ecc8c":"#f05a6e",
+          text:sc?((n2>need?"●●":"●")+(x.confirmed?"":" ?")):(x.call?"C ":"P ")+Math.round(x.price)+(x.confirmed?"":" ?")}; }); }
   async function modeLevels(mode){
     const nyToday=new Date().toLocaleDateString("en-CA",{timeZone:"America/New_York"});
     const group=(rows,keyOf)=>{ const out=[]; for(const [t,o,h,l,c] of rows){ const k=keyOf(dKey(t)), x=out[out.length-1];
